@@ -70,6 +70,42 @@
       </dl>
     </section>
 
+    <section class="panel" id="photos">
+      <h2>Photos <span class="muted-title">{{ product.photos|length }} / {{ max_photos }}</span></h2>
+      {% if product.photos %}
+        <ul class="photo-grid">
+          {% for photo in product.photos %}
+            {% set photo_url = url_for('photos.show', product_id=product.id, photo_id=photo.id) %}
+            <li class="photo-tile">
+              <a href="{{ photo_url }}" target="_blank" rel="noopener" title="Open full size">
+                <img src="{{ photo_url }}" alt="Photo {{ loop.index }} of {{ product.name }}"
+                     width="{{ photo.width }}" height="{{ photo.height }}" loading="lazy">
+              </a>
+              {% if not product.is_archived and can_delete_photo(g.user, photo) %}
+                <form method="post" action="{{ url_for('photos.delete', product_id=product.id, photo_id=photo.id) }}" class="photo-delete">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="photo-delete-btn" aria-label="Remove photo {{ loop.index }}"
+                          title="Remove photo" data-confirm="Remove this photo? This can't be undone.">&times;</button>
+                </form>
+              {% endif %}
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="muted">No photos yet.</p>
+      {% endif %}
+
+      {% if not product.is_archived and product.photos|length < max_photos %}
+        <form method="post" action="{{ url_for('photos.upload', product_id=product.id) }}"
+              enctype="multipart/form-data" class="form photo-upload" data-submit-once>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label for="photos-input">Add photos <span class="optional">(JPEG, PNG, WebP or GIF, up to 10 MB each)</span></label>
+          <input id="photos-input" name="photos" type="file" accept="{{ photo_accept_types }}" multiple required>
+          <button type="submit" class="btn btn-secondary" data-busy-text="Uploading…">Upload</button>
+        </form>
+      {% endif %}
+    </section>
+
     {% if g.user.is_manager and not product.is_archived %}
       {# Only managers change stock directly; the route checks this too. #}
       <section class="panel">
