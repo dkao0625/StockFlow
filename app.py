@@ -24,6 +24,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from auth import USERNAME_PATTERN, MIN_PASSWORD_LENGTH, auth_bp
 from inventory import inventory_bp
 from products import products_bp
+from photos import photos_bp
 from bulk import bulk_bp
 from manager import manager_bp
 from alerts import alerts_bp
@@ -73,6 +74,9 @@ def create_app(test_config=None):
         SESSION_COOKIE_SECURE=(app_env != "development"),
         PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
         WTF_CSRF_TIME_LIMIT=None,  # token valid for the whole session
+        # Largest request accepted (product photo uploads). Bigger requests
+        # get the "too large" page instead of using up the server's memory.
+        MAX_CONTENT_LENGTH=25 * 1024 * 1024,
     )
 
     if test_config:
@@ -107,6 +111,7 @@ def create_app(test_config=None):
     app.register_blueprint(auth_bp)
     app.register_blueprint(inventory_bp)
     app.register_blueprint(products_bp)
+    app.register_blueprint(photos_bp)
     app.register_blueprint(bulk_bp)
     app.register_blueprint(manager_bp)
     app.register_blueprint(alerts_bp)
@@ -135,6 +140,14 @@ def register_error_pages(app):
     @app.errorhandler(404)
     def not_found(error):
         return render_template("error.html", code=404, message="Page not found."), 404
+
+    @app.errorhandler(413)
+    def too_large(error):
+        return render_template(
+            "error.html",
+            code=413,
+            message="That upload is too large. Try fewer or smaller photos (25 MB in total at most).",
+        ), 413
 
     @app.errorhandler(CSRFError)
     def csrf_error(error):

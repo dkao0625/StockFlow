@@ -212,6 +212,13 @@ class Product(db.Model):
 
     archived_by = db.relationship("User")
 
+    # Photos shown under the description, oldest first. The image bytes
+    # themselves are only loaded when a photo is actually requested.
+    photos = db.relationship(
+        "ProductPhoto", back_populates="product", order_by="ProductPhoto.id",
+        cascade="all, delete-orphan",
+    )
+
     @property
     def stock_status(self):
         """
@@ -233,6 +240,33 @@ class Product(db.Model):
         if self.target_stock_level is None:
             return None
         return max(self.target_stock_level - self.quantity, 0)
+
+
+class ProductPhoto(db.Model):
+    """
+    One photo of a product, stored in the database.
+
+    Cloud Run's disk is wiped whenever the app restarts, so photos can't be
+    saved as files there. Every upload is resized and re-saved as JPEG
+    (see photos.py) so each one stays small, and the location data phones
+    put inside photos is removed.
+    """
+
+    __tablename__ = "product_photos"
+
+    id = db.Column(db.Integer, primary_key=True)
+    product_id = db.Column(db.Integer, db.ForeignKey("products.id"), nullable=False, index=True)
+    # deferred: listing a product's photos doesn't load every image's bytes.
+    data = db.deferred(db.Column(db.LargeBinary, nullable=False))
+    content_type = db.Column(db.String(50), nullable=False, default="image/jpeg")
+    width = db.Column(db.Integer, nullable=False)
+    height = db.Column(db.Integer, nullable=False)
+    size_bytes = db.Column(db.Integer, nullable=False)
+    uploaded_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    created_at = db.Column(db.DateTime(timezone=True), nullable=False, default=utc_now)
+
+    product = db.relationship("Product", back_populates="photos")
+    uploaded_by = db.relationship("User")
 
 
 class InventoryRequest(db.Model):

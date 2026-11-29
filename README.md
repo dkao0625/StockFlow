@@ -241,8 +241,9 @@ StockFlow uses **Flask-Migrate** (built on Alembic). Each schema change is a num
 | `0009_activity_request_link` | Adds `request_id` to `activity_logs`. Existing entries are linked only when their text names an existing request for the same product. |
 | `0010_manager_created_accounts` | Adds `full_name`, `email` (unique), `must_change_password` (false for existing accounts), and `last_login_at` (filled from the latest login entry) to `users`. |
 | `0011_soft_delete_users` | Adds `is_deleted` (false for existing accounts), `deleted_at`, `deleted_by_id`, and `deletion_reason` to `users`. |
+| `0012_product_photos` | Adds the `product_photos` table (photos shown on each product's page, stored in the database as resized JPEGs). |
 
-Migrations `0004`–`0011` only **add** columns, tables, and indexes, or replace CHECK rules with **wider** ones; nothing is dropped or deleted.
+Migrations `0004`–`0012` only **add** columns, tables, and indexes, or replace CHECK rules with **wider** ones; nothing is dropped or deleted.
 
 Useful commands:
 

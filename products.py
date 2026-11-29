@@ -30,6 +30,7 @@ from models import (
     db,
     log_activity,
 )
+from photos import ACCEPT_TYPES, MAX_PHOTOS_PER_PRODUCT, can_delete_photo
 from stock import MAX_STOCK_QUANTITY, StockError, change_stock, lock_products
 
 products_bp = Blueprint("products", __name__, url_prefix="/products")
@@ -311,6 +312,9 @@ def detail(product_id):
         stock_history=stock_history,
         product_requests=product_requests,
         change_history=change_history,
+        max_photos=MAX_PHOTOS_PER_PRODUCT,
+        photo_accept_types=ACCEPT_TYPES,
+        can_delete_photo=can_delete_photo,
     )
 
 
