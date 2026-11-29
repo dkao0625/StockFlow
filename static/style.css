@@ -271,9 +271,11 @@ textarea { resize: vertical; }
     flex-wrap: wrap; gap: 8px 16px; padding: 12px 16px;
   }
   .brand { padding: 0; }
-  .nav { flex-direction: row; flex: 1; }
+  /* Menu gets its own full-width row under the logo and user; it scrolls sideways if needed. */
+  .nav { flex-direction: row; flex: 1 1 100%; order: 3; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .nav a { white-space: nowrap; }
   .nav a.active { box-shadow: inset 0 -3px 0 #5b8cff; }
-  .sidebar-user { border-top: none; padding: 0; }
+  .sidebar-user { border-top: none; padding: 0; margin-left: auto; }
   .has-sidebar .content { margin-left: 0; padding: 20px 16px 40px; }
   .stats, .stats.stats-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -534,19 +536,105 @@ tr.row-attention td { background: #fff9f2; }
 /* ---------- Product photos ---------- */
 .photo-grid {
   list-style: none; margin: 0; padding: 0;
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px;
 }
 .photo-tile {
   position: relative; aspect-ratio: 1 / 1; border-radius: 8px; overflow: hidden;
   border: 1px solid var(--border); background: var(--bg);
 }
 .photo-tile a { display: block; width: 100%; height: 100%; }
-.photo-tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.photo-tile img { display: block; width: 100%; height: 100%; object-fit: cover; transition: transform 0.2s ease; }
+.photo-tile a:hover img { transform: scale(1.04); }
 .photo-delete { position: absolute; top: 4px; right: 4px; margin: 0; }
 .photo-delete-btn {
   width: 26px; height: 26px; border-radius: 999px; border: none; cursor: pointer;
   background: rgba(15, 35, 65, 0.75); color: #fff; font-size: 16px; line-height: 26px; padding: 0;
 }
 .photo-delete-btn:hover, .photo-delete-btn:focus-visible { background: var(--red); }
-.photo-upload { margin-top: 8px; }
-.photo-upload input[type=file] { max-width: 100%; }
+.photo-upload { display: flex; align-items: center; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
+.photo-drop {
+  flex: 1 1 260px; display: flex; flex-direction: column; gap: 2px; cursor: pointer;
+  padding: 14px 16px; border: 1.5px dashed #cdd5e0; border-radius: var(--radius); background: #fafbfd;
+}
+.photo-drop:hover { border-color: var(--primary); background: #f5f8ff; }
+.photo-drop-title { font-weight: 600; }
+.photo-drop input[type=file] { margin-top: 8px; padding: 0; border: none; background: none; max-width: 100%; }
+.photo-drop input[type=file]:focus { box-shadow: none; }
+.photo-drop:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(36, 87, 197, 0.15); }
+
+/* ---------- Product page: summary card + expandable sections ---------- */
+.product-page { max-width: 1080px; }
+
+.product-summary {
+  display: grid; grid-template-columns: 168px 1fr; gap: 20px; align-items: center;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--shadow); padding: 16px; margin-bottom: 16px;
+}
+.product-cover {
+  display: block; aspect-ratio: 1 / 1; border-radius: 8px; overflow: hidden;
+  background: var(--bg); border: 1px solid var(--border); text-decoration: none;
+}
+.product-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.product-cover-empty {
+  height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px; color: var(--muted); font-size: 12px; font-weight: 600;
+}
+.summary-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; }
+.fact { padding: 4px 20px; border-left: 1px solid var(--border); min-width: 0; }
+.fact:first-child { border-left: none; }
+.fact dt { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600; }
+.fact dd { margin: 4px 0 0; font-size: 26px; font-weight: 700; line-height: 1.2; }
+.fact dd.fact-text { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.fact-green dd { color: var(--green); }
+.fact-yellow dd { color: var(--yellow); }
+.fact-red dd { color: var(--red); }
+
+.folds { display: flex; flex-direction: column; gap: 12px; }
+.fold {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--shadow); overflow: hidden; scroll-margin-top: 16px;
+}
+.fold > summary {
+  list-style: none; cursor: pointer; user-select: none;
+  display: flex; align-items: center; gap: 12px; padding: 16px 20px;
+}
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary:hover { background: #fafbfd; }
+.fold > summary:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; border-radius: var(--radius); }
+.fold-title { font-size: 15px; font-weight: 600; }
+.fold-meta {
+  margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 600;
+  background: var(--bg); border-radius: 999px; padding: 2px 10px; white-space: nowrap;
+}
+.fold-chevron {
+  width: 8px; height: 8px; flex: none; margin: 0 4px 3px auto;
+  border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg); transition: transform 0.2s ease;
+}
+.fold-meta + .fold-chevron { margin-left: 4px; }
+.fold[open] > summary .fold-chevron { transform: rotate(-135deg); margin-bottom: -3px; }
+.fold[open] > summary { border-bottom: 1px solid var(--border); }
+.fold-body { padding: 20px; }
+.fold-body > .table-wrap { margin: -20px; }
+.fold-body > .table-wrap th { background: #f8fafc; }
+.fold-body > .sub { margin: 10px 0 0; }
+
+.form-inline { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.form-inline .field { margin: 0; flex: 0 1 200px; }
+.form-inline .field-grow { flex: 1 1 260px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .fold-chevron, .photo-tile img { transition: none; }
+  .photo-tile a:hover img { transform: none; }
+}
+
+@media (max-width: 640px) {
+  .product-summary { grid-template-columns: 96px 1fr; gap: 14px; padding: 12px; }
+  .summary-facts { grid-template-columns: 1fr 1fr; row-gap: 10px; }
+  .fact { padding: 2px 12px; }
+  .fact:nth-child(3) { grid-column: 1 / -1; border-left: none; }
+  .fact dd { font-size: 20px; }
+  .fold > summary { padding: 14px 16px; }
+  .fold-body { padding: 16px; }
+  .fold-body > .table-wrap { margin: -16px; }
+}

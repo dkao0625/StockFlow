@@ -186,3 +186,18 @@ document.addEventListener("click", function (event) {
     openDialog.close();
   }
 });
+
+// ---------------------------------------------------------------------------
+// Expandable sections (<details class="fold">, product page)
+// A link to #photos (or the page opening at #photos, e.g. after an upload)
+// opens that section if it's closed, then scrolls to it.
+function openFoldFromHash() {
+  if (!location.hash) return;
+  const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+  if (target && target.matches("details.fold")) {
+    target.open = true;
+    target.scrollIntoView({ block: "start" });
+  }
+}
+window.addEventListener("hashchange", openFoldFromHash);
+openFoldFromHash();
