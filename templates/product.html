@@ -1,7 +1,21 @@
 {% extends "base.html" %}
 {% from "_macros.html" import stock_badge, request_badge, date %}
 {% block title %}{{ product.name }}{% endblock %}
+
+{# One expandable box. `meta` is the short summary shown on the right when closed. #}
+{% macro fold(id, title, meta="", open=false) -%}
+  <details class="fold" id="{{ id }}"{% if open %} open{% endif %}>
+    <summary>
+      <span class="fold-title">{{ title }}</span>
+      {% if meta %}<span class="fold-meta">{{ meta }}</span>{% endif %}
+      <span class="fold-chevron" aria-hidden="true"></span>
+    </summary>
+    <div class="fold-body">{{ caller() }}</div>
+  </details>
+{%- endmacro %}
+
 {% block content %}
+<div class="product-page">
 <a class="back-link" href="{{ url_for('inventory.inventory_list', show='archived' if product.is_archived else None) }}">← All inventory</a>
 
 {% if product.is_archived %}
@@ -28,103 +42,124 @@
   {% endif %}
 </header>
 
-<section class="stats stats-3">
-  <div class="stat-card">
-    <div class="stat-label">Available</div>
-    <div class="stat-value">{{ "{:,}".format(product.quantity) }} <span class="stat-unit">{{ product.unit|lower }}</span></div>
-  </div>
-  <div class="stat-card stat-yellow">
-    <div class="stat-label">Reorder level</div>
-    <div class="stat-value">{{ "{:,}".format(product.reorder_level) }}</div>
-  </div>
-  <div class="stat-card {{ 'stat-red' if product.stock_status == 'Out of Stock' else 'stat-yellow' if product.stock_status == 'Low Stock' else 'stat-green' }}">
-    <div class="stat-label">Status</div>
-    <div class="stat-value stat-text">{{ product.stock_status }}</div>
-  </div>
+{# ---------- At a glance ---------- #}
+{% set status_css = {'In Stock': 'green', 'Low Stock': 'yellow', 'Out of Stock': 'red'}[product.stock_status] %}
+<section class="product-summary">
+  <a class="product-cover" href="#photos">
+    {% if product.photos %}
+      {% set cover = product.photos[0] %}
+      <img src="{{ url_for('photos.show', product_id=product.id, photo_id=cover.id) }}"
+           alt="{{ product.name }}" width="{{ cover.width }}" height="{{ cover.height }}">
+    {% else %}
+      <span class="product-cover-empty">
+        <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M4 5h3l2-2h6l2 2h3a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm8 3.5a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9Zm0 2a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Z"/></svg>
+        No photo
+      </span>
+    {% endif %}
+  </a>
+  <dl class="summary-facts">
+    <div class="fact fact-{{ status_css }}">
+      <dt>Available</dt>
+      <dd>{{ "{:,}".format(product.quantity) }} <span class="stat-unit">{{ product.unit|lower }}</span></dd>
+    </div>
+    <div class="fact">
+      <dt>Reorder level</dt>
+      <dd>{{ "{:,}".format(product.reorder_level) }}</dd>
+    </div>
+    <div class="fact">
+      <dt>Location</dt>
+      <dd class="fact-text">{{ product.location or '—' }}</dd>
+    </div>
+  </dl>
 </section>
 
-<div class="grid-2">
-  <div class="stack">
-    <section class="panel">
-      <h2>Product details</h2>
-      <dl class="details">
-        <dt>Description</dt>
-        <dd>{{ product.description or '—' }}</dd>
-        <dt>Unit of measurement</dt>
-        <dd>{{ product.unit }}</dd>
-        <dt>Storage location</dt>
-        <dd>{{ product.location or '—' }}</dd>
-        <dt>Supplier</dt>
-        <dd>{{ product.supplier or '—' }}</dd>
-        {% if g.user.is_manager %}
-          {# Cost is business-sensitive: only rendered for managers. #}
-          <dt>Unit cost</dt>
-          <dd>{{ '$' ~ '{:,.2f}'.format(product.unit_cost) if product.unit_cost is not none else '—' }}</dd>
-        {% endif %}
-        <dt>Reorder level</dt>
-        <dd>{{ product.reorder_level }}</dd>
-        <dt>Created</dt>
-        <dd>{{ date(product.created_at) }}</dd>
-        <dt>Last updated</dt>
-        <dd>{{ date(product.updated_at) }}</dd>
-      </dl>
-    </section>
+{# ---------- Expandable sections ---------- #}
+<div class="folds">
 
-    <section class="panel" id="photos">
-      <h2>Photos <span class="muted-title">{{ product.photos|length }} / {{ max_photos }}</span></h2>
-      {% if product.photos %}
-        <ul class="photo-grid">
-          {% for photo in product.photos %}
-            {% set photo_url = url_for('photos.show', product_id=product.id, photo_id=photo.id) %}
-            <li class="photo-tile">
-              <a href="{{ photo_url }}" target="_blank" rel="noopener" title="Open full size">
-                <img src="{{ photo_url }}" alt="Photo {{ loop.index }} of {{ product.name }}"
-                     width="{{ photo.width }}" height="{{ photo.height }}" loading="lazy">
-              </a>
-              {% if not product.is_archived and can_delete_photo(g.user, photo) %}
-                <form method="post" action="{{ url_for('photos.delete', product_id=product.id, photo_id=photo.id) }}" class="photo-delete">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <button type="submit" class="photo-delete-btn" aria-label="Remove photo {{ loop.index }}"
-                          title="Remove photo" data-confirm="Remove this photo? This can't be undone.">&times;</button>
-                </form>
-              {% endif %}
-            </li>
-          {% endfor %}
-        </ul>
-      {% else %}
-        <p class="muted">No photos yet.</p>
+  {% call fold("details", "Details", open=true) %}
+    <dl class="details">
+      <dt>Description</dt>
+      <dd>{{ product.description or '—' }}</dd>
+      <dt>Unit of measurement</dt>
+      <dd>{{ product.unit }}</dd>
+      <dt>Storage location</dt>
+      <dd>{{ product.location or '—' }}</dd>
+      <dt>Supplier</dt>
+      <dd>{{ product.supplier or '—' }}</dd>
+      {% if g.user.is_manager %}
+        {# Cost is business-sensitive: only rendered for managers. #}
+        <dt>Unit cost</dt>
+        <dd>{{ '$' ~ '{:,.2f}'.format(product.unit_cost) if product.unit_cost is not none else '—' }}</dd>
       {% endif %}
+      <dt>Reorder level</dt>
+      <dd>{{ product.reorder_level }}</dd>
+      <dt>Created</dt>
+      <dd>{{ date(product.created_at) }}</dd>
+      <dt>Last updated</dt>
+      <dd>{{ date(product.updated_at) }}</dd>
+    </dl>
+  {% endcall %}
 
-      {% if not product.is_archived and product.photos|length < max_photos %}
-        <form method="post" action="{{ url_for('photos.upload', product_id=product.id) }}"
-              enctype="multipart/form-data" class="form photo-upload" data-submit-once>
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-          <label for="photos-input">Add photos <span class="optional">(JPEG, PNG, WebP or GIF, up to 10 MB each)</span></label>
+  {% call fold("photos", "Photos", meta=(product.photos|length) ~ " / " ~ max_photos, open=true) %}
+    {% if product.photos %}
+      <ul class="photo-grid">
+        {% for photo in product.photos %}
+          {% set photo_url = url_for('photos.show', product_id=product.id, photo_id=photo.id) %}
+          <li class="photo-tile">
+            <a href="{{ photo_url }}" target="_blank" rel="noopener" title="Open full size">
+              <img src="{{ photo_url }}" alt="Photo {{ loop.index }} of {{ product.name }}"
+                   width="{{ photo.width }}" height="{{ photo.height }}" loading="lazy">
+            </a>
+            {% if not product.is_archived and can_delete_photo(g.user, photo) %}
+              <form method="post" action="{{ url_for('photos.delete', product_id=product.id, photo_id=photo.id) }}" class="photo-delete">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="photo-delete-btn" aria-label="Remove photo {{ loop.index }}"
+                        title="Remove photo" data-confirm="Remove this photo? This can't be undone.">&times;</button>
+              </form>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="muted">No photos yet.</p>
+    {% endif %}
+
+    {% if not product.is_archived and product.photos|length < max_photos %}
+      <form method="post" action="{{ url_for('photos.upload', product_id=product.id) }}"
+            enctype="multipart/form-data" class="photo-upload" data-submit-once>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="photos-input" class="photo-drop">
+          <span class="photo-drop-title">Add photos</span>
+          <span class="sub">JPEG, PNG, WebP or GIF · up to 10 MB each</span>
           <input id="photos-input" name="photos" type="file" accept="{{ photo_accept_types }}" multiple required>
-          <button type="submit" class="btn btn-secondary" data-busy-text="Uploading…">Upload</button>
-        </form>
-      {% endif %}
-    </section>
+        </label>
+        <button type="submit" class="btn btn-secondary" data-busy-text="Uploading…">Upload</button>
+      </form>
+    {% endif %}
+  {% endcall %}
 
-    {% if g.user.is_manager and not product.is_archived %}
-      {# Only managers change stock directly; the route checks this too. #}
-      <section class="panel">
-        <h2>Add stock</h2>
-        <p class="muted">Received a delivery? Add it here. It's recorded in the stock history.</p>
-        <form method="post" action="{{ url_for('products.restock', product_id=product.id) }}" class="form" data-submit-once>
-          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% if g.user.is_manager and not product.is_archived %}
+    {# Only managers change stock directly; the route checks this too. #}
+    {% call fold("add-stock", "Add stock", meta="Record a delivery") %}
+      <form method="post" action="{{ url_for('products.restock', product_id=product.id) }}" class="form-inline" data-submit-once>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="field">
           <label for="quantity">Quantity to add ({{ product.unit|lower }})</label>
           <input id="quantity" name="quantity" type="number" min="1" step="1" required>
+        </div>
+        <div class="field field-grow">
           <label for="note">Note <span class="optional">(optional)</span></label>
           <input id="note" name="note" maxlength="255" placeholder="e.g. Delivery from supplier, PO #1042">
-          <button type="submit" class="btn btn-primary" data-busy-text="Adding…">Add to stock</button>
-        </form>
-      </section>
-    {% endif %}
-  </div>
+        </div>
+        <button type="submit" class="btn btn-primary" data-busy-text="Adding…">Add to stock</button>
+      </form>
+      <p class="sub">It's recorded in the stock history.</p>
+    {% endcall %}
+  {% endif %}
 
-  <section class="panel">
-    <h2>Stock history</h2>
+  {% set history_count = stock_history|length %}
+  {% call fold("stock-history", "Stock history",
+               meta=(history_count ~ " change" ~ ('s' if history_count != 1 else '')) if history_count else "None yet") %}
     <div class="table-wrap">
       <table>
         <thead>
@@ -151,60 +186,65 @@
         </tbody>
       </table>
     </div>
-  </section>
-</div>
+  {% endcall %}
 
-<section class="panel section-gap">
-  <h2>{{ 'Requests for this product' if g.user.is_manager else 'My requests for this product' }}</h2>
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr>
-          <th>#</th>
-          {% if g.user.is_manager %}<th>Employee</th>{% endif %}
-          <th>Request</th>
-          <th>Explanation</th>
-          <th>Status</th>
-          <th>Manager note</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for req in product_requests %}
-          <tr>
-            <td class="mono">{{ req.id }}</td>
-            {% if g.user.is_manager %}<td>{{ req.employee.username }}</td>{% endif %}
-            <td>{{ req.summary }}<div class="sub">{{ date(req.created_at) }}</div></td>
-            <td class="reason">{{ req.notes or '—' }}</td>
-            <td>{{ request_badge(req.status) }}</td>
-            <td>{{ req.manager_note or '—' }}</td>
-          </tr>
-        {% else %}
-          <tr><td colspan="6" class="empty">No requests for this product.</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-</section>
-
-{% if g.user.is_manager %}
-  <section class="panel">
-    <h2>Change history</h2>
+  {% set request_count = product_requests|length %}
+  {% set pending_count = product_requests|selectattr('status', 'equalto', 'Pending')|list|length %}
+  {% call fold("requests", 'Requests' if g.user.is_manager else 'My requests',
+               meta=(pending_count ~ " pending") if pending_count else (request_count ~ " total" if request_count else "None yet")) %}
     <div class="table-wrap">
       <table>
-        <thead><tr><th>When</th><th>Who</th><th>What changed</th></tr></thead>
+        <thead>
+          <tr>
+            <th>#</th>
+            {% if g.user.is_manager %}<th>Employee</th>{% endif %}
+            <th>Request</th>
+            <th>Explanation</th>
+            <th>Status</th>
+            <th>Manager note</th>
+          </tr>
+        </thead>
         <tbody>
-          {% for entry in change_history %}
+          {% for req in product_requests %}
             <tr>
-              <td class="nowrap">{{ date(entry.created_at) }}</td>
-              <td>{{ entry.actor.username if entry.actor else '—' }}</td>
-              <td class="reason">{{ entry.action }}</td>
+              <td class="mono">{{ req.id }}</td>
+              {% if g.user.is_manager %}<td>{{ req.employee.username }}</td>{% endif %}
+              <td>{{ req.summary }}<div class="sub">{{ date(req.created_at) }}</div></td>
+              <td class="reason">{{ req.notes or '—' }}</td>
+              <td>{{ request_badge(req.status) }}</td>
+              <td>{{ req.manager_note or '—' }}</td>
             </tr>
           {% else %}
-            <tr><td colspan="3" class="empty">No recorded changes yet.</td></tr>
+            <tr><td colspan="6" class="empty">No requests for this product.</td></tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
-  </section>
-{% endif %}
+  {% endcall %}
+
+  {% if g.user.is_manager %}
+    {% set change_count = change_history|length %}
+    {% call fold("change-history", "Change history",
+                 meta=(change_count ~ " entr" ~ ('ies' if change_count != 1 else 'y')) if change_count else "None yet") %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>When</th><th>Who</th><th>What changed</th></tr></thead>
+          <tbody>
+            {% for entry in change_history %}
+              <tr>
+                <td class="nowrap">{{ date(entry.created_at) }}</td>
+                <td>{{ entry.actor.username if entry.actor else '—' }}</td>
+                <td class="reason">{{ entry.action }}</td>
+              </tr>
+            {% else %}
+              <tr><td colspan="3" class="empty">No recorded changes yet.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endcall %}
+  {% endif %}
+
+</div>
+</div>
 {% endblock %}
