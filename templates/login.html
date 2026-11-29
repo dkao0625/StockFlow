@@ -16,6 +16,6 @@
     <button type="submit" class="btn btn-primary btn-block">Log in</button>
   </form>
 
-  <p class="auth-switch">Accounts are created by your manager.</p>
+  <p class="auth-switch">New employee? <a href="{{ url_for('registration.register') }}">Create an account</a></p>
 </div>
 {% endblock %}

@@ -116,6 +116,13 @@ class User(db.Model):
     # A deactivated account can't log in, and any session it already has is
     # rejected on its next request (see auth.load_logged_in_user).
     is_active = db.Column(db.Boolean, nullable=False, default=True, server_default=db.true())
+    # True for accounts made with the public sign-up page: they can't log in
+    # until a manager approves them on the Employees page.
+    pending_approval = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
+    # Login brute-force protection (see auth.login): wrong passwords in a row,
+    # and when a temporary lock ends.
+    failed_login_count = db.Column(db.Integer, nullable=False, default=0, server_default="0")
+    locked_until = db.Column(db.DateTime(timezone=True), nullable=True)
     # When the account was created (empty for accounts made before this
     # column existed whose creation date couldn't be worked out).
     created_at = db.Column(db.DateTime(timezone=True), nullable=True, default=utc_now)

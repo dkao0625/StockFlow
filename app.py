@@ -25,6 +25,7 @@ from auth import USERNAME_PATTERN, MIN_PASSWORD_LENGTH, auth_bp
 from inventory import inventory_bp
 from products import products_bp
 from photos import photos_bp
+from registration import registration_bp
 from bulk import bulk_bp
 from manager import manager_bp
 from alerts import alerts_bp
@@ -112,6 +113,7 @@ def create_app(test_config=None):
     app.register_blueprint(inventory_bp)
     app.register_blueprint(products_bp)
     app.register_blueprint(photos_bp)
+    app.register_blueprint(registration_bp)
     app.register_blueprint(bulk_bp)
     app.register_blueprint(manager_bp)
     app.register_blueprint(alerts_bp)
@@ -124,6 +126,20 @@ def create_app(test_config=None):
     @app.context_processor
     def inject_site_name():
         return {"site_name": app.config["SITE_NAME"]}
+
+    @app.after_request
+    def security_headers(response):
+        # No other site may show StockFlow inside a frame (stops "clickjacking",
+        # e.g. tricking a manager into clicking a hidden Approve button).
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        # Browsers must trust the Content-Type we send (no guessing).
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        # Don't leak page URLs (with search terms, ids) to other sites.
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        if app.config["SESSION_COOKIE_SECURE"]:
+            # Production is HTTPS-only: browsers must never fall back to http://.
+            response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+        return response
 
     register_error_pages(app)
     register_cli_commands(app)

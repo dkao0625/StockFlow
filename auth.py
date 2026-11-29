@@ -11,6 +11,7 @@ How login works (session-based authentication):
 """
 
 import re
+from datetime import timedelta, timezone
 from functools import wraps
 
 from flask import (
@@ -24,6 +25,7 @@ from flask import (
     session,
     url_for,
 )
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from models import ROLE_EMPLOYEE, ROLE_MANAGER, User, db, log_activity, utc_now
 
@@ -35,6 +37,26 @@ NEW_PASSWORD_MIN_LENGTH = 10      # temporary passwords and password changes
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MAX_EMAIL_LENGTH = 254
 MAX_FULL_NAME_LENGTH = 100
+
+# Brute-force protection: this many wrong passwords in a row locks the
+# account for LOCKOUT_MINUTES (the lock is stored in the database, so it
+# works across every Cloud Run instance).
+MAX_FAILED_LOGINS = 5
+LOCKOUT_MINUTES = 15
+# Checked when the username doesn't exist, so "no such user" takes as long
+# as "wrong password" and response times don't reveal which usernames exist.
+_DUMMY_PASSWORD_HASH = generate_password_hash("not-a-real-password")
+
+
+def lock_remaining(user):
+    """Time left on the user's login lock, or None if they aren't locked."""
+    if user.locked_until is None:
+        return None
+    locked_until = user.locked_until
+    if locked_until.tzinfo is None:  # SQLite returns times without a time zone
+        locked_until = locked_until.replace(tzinfo=timezone.utc)
+    remaining = locked_until - utc_now()
+    return remaining if remaining > timedelta(0) else None
 
 
 def password_problem(password, username=""):
@@ -77,6 +99,7 @@ def load_logged_in_user():
         or session.get("session_version") != user.session_version
         or not user.is_active
         or user.is_deleted
+        or user.pending_approval
     ):
         session.clear()
         return
@@ -153,10 +176,12 @@ def home_for(user):
 # Routes
 # ---------------------------------------------------------------------------
 
-# There is NO public registration. Accounts are created by managers on the
-# Employees page (employee accounts) or with `flask create-manager` (manager
-# accounts, needs database access). The old /register URL no longer exists,
-# so visiting or posting to it returns 404.
+# Accounts come from three places:
+#   * /register (registration.py): anyone can sign up as an EMPLOYEE, but the
+#     account can't log in until a manager approves it.
+#   * Employees -> + Add employee: a manager creates an employee account.
+#   * `flask create-manager`: manager accounts (needs database access).
+# Nobody can become a manager through the website.
 
 
 @auth_bp.route("/login", methods=["GET", "POST"])
@@ -170,17 +195,45 @@ def login():
         # Log in with either the username or the email address.
         user = User.query.filter(db.or_(User.username == username, User.email == username)).first()
 
+        if user is not None and lock_remaining(user):
+            minutes = int(lock_remaining(user).total_seconds() // 60) + 1
+            flash(f"Too many failed attempts. Try again in {minutes} minute{'s' if minutes != 1 else ''}.", "error")
+            return render_template("login.html", username=username), 429
+
         # Same message for "no such user" and "wrong password" so attackers
         # can't discover which usernames exist.
-        if user is None or not user.check_password(password):
+        if user is None:
+            check_password_hash(_DUMMY_PASSWORD_HASH, password)  # same time as a real check
             flash("Invalid username or password.", "error")
             return render_template("login.html", username=username), 401
+        if not user.check_password(password):
+            user.failed_login_count += 1
+            if user.failed_login_count >= MAX_FAILED_LOGINS:
+                user.failed_login_count = 0
+                user.locked_until = utc_now() + timedelta(minutes=LOCKOUT_MINUTES)
+                log_activity(
+                    None, f"Login locked for '{user.username}' for {LOCKOUT_MINUTES} minutes "
+                          f"after {MAX_FAILED_LOGINS} wrong passwords",
+                    category="login", target_user_id=user.id,
+                )
+            db.session.commit()
+            flash("Invalid username or password.", "error")
+            return render_template("login.html", username=username), 401
+
+        user.failed_login_count = 0
+        user.locked_until = None
         # Only said AFTER the correct password, so it can't be used to find
         # out which usernames exist.
         if user.is_deleted:
+            db.session.commit()  # keep the reset failed-login count
             flash("This account has been deleted. Please ask a manager.", "error")
             return render_template("login.html", username=username), 403
+        if user.pending_approval:
+            db.session.commit()
+            flash("Your account is waiting for a manager's approval. Please try again later.", "warning")
+            return render_template("login.html", username=username), 403
         if not user.is_active:
+            db.session.commit()
             flash("This account has been deactivated. Please ask a manager.", "error")
             return render_template("login.html", username=username), 403
 

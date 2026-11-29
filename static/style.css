@@ -638,3 +638,6 @@ tr.row-attention td { background: #fff9f2; }
   .fold-body { padding: 16px; }
   .fold-body > .table-wrap { margin: -16px; }
 }
+
+/* Plain paragraph under a page title (not the flex row used for product badges). */
+.product-header .muted.page-intro { display: block; }

@@ -148,7 +148,8 @@ def employee_list():
     }
     showing_deleted = filters["status"] == "deleted"
     # Deleted accounts live in their own view; every other view hides them.
-    query = User.query.filter(User.is_deleted.is_(showing_deleted))
+    # Sign-ups waiting for approval are shown in their own box above the list.
+    query = User.query.filter(User.is_deleted.is_(showing_deleted), User.pending_approval.is_(False))
     if filters["q"]:
         pattern = f"%{filters['q']}%"
         query = query.filter(db.or_(
@@ -182,6 +183,9 @@ def employee_list():
         filters=filters,
         showing_deleted=showing_deleted,
         deleted_count=User.query.filter(User.is_deleted.is_(True)).count(),
+        pending_signups=User.query.filter(
+            User.pending_approval.is_(True), User.is_deleted.is_(False)
+        ).order_by(User.created_at, User.id).all(),
         request_counts=request_counts(),
         last_activity=last_activity_times(),
     )
@@ -368,6 +372,72 @@ def activate(user_id):
     )
     db.session.commit()
     flash(f"{target.username} can log in again.", "success")
+    return redirect(back)
+
+
+# ---------------------------------------------------------------------------
+# Approve or reject public sign-ups (see registration.py)
+# ---------------------------------------------------------------------------
+
+def lock_pending_signup(user_id):
+    """The sign-up row, locked so two managers can't decide on it at once; None if already decided."""
+    user = db.session.execute(
+        db.select(User).where(User.id == user_id).with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if user is None:
+        abort(404)
+    if not user.pending_approval or user.is_deleted:
+        return None
+    return user
+
+
+@employees_bp.route("/<int:user_id>/approve", methods=["POST"])
+@manager_required
+def approve_signup(user_id):
+    back = url_for("employees.employee_list")
+    user = lock_pending_signup(user_id)
+    if user is None:
+        db.session.rollback()
+        flash("That sign-up was already approved or rejected.", "warning")
+        return redirect(back)
+    user.pending_approval = False
+    log_activity(
+        g.user.id, f"Approved sign-up for '{user.username}'",
+        category="account", target_user_id=user.id,
+    )
+    db.session.commit()
+    flash(f"{user.username} was approved and can now log in.", "success")
+    return redirect(back)
+
+
+@employees_bp.route("/<int:user_id>/reject", methods=["POST"])
+@manager_required
+def reject_signup(user_id):
+    """
+    Reject a sign-up. The account is soft-deleted (like Delete employee), so
+    the username stays reserved and the decision stays on record under
+    Employees -> Deleted, where a manager could still restore it.
+    """
+    back = url_for("employees.employee_list")
+    user = lock_pending_signup(user_id)
+    if user is None:
+        db.session.rollback()
+        flash("That sign-up was already approved or rejected.", "warning")
+        return redirect(back)
+    user.pending_approval = False
+    user.is_deleted = True
+    user.is_active = False
+    user.deleted_at = utc_now()
+    user.deleted_by_id = g.user.id
+    user.deletion_reason = "Sign-up rejected"
+    user.session_version += 1
+    log_activity(
+        g.user.id, f"Rejected sign-up for '{user.username}'",
+        category="account", target_user_id=user.id,
+    )
+    db.session.commit()
+    flash(f"The sign-up for {user.username} was rejected.", "success")
     return redirect(back)
 
 

@@ -36,7 +36,7 @@ def shown_password(response):
 def test_public_cannot_create_accounts(app, client):
     assert client.get("/employees/new").status_code == 302          # login required
     assert create(client).status_code == 302
-    assert client.post("/register", data={"username": "x1y", "password": "Abcdefgh12"}).status_code == 404
+    # Sign-up exists, but only creates a pending employee (see test_registration.py).
     assert get_user(app, "dana") is None
 
 

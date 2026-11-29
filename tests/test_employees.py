@@ -137,8 +137,10 @@ def test_last_active_manager_cannot_be_deactivated(app):
     assert user(app, "boss2").is_active
 
 
-def test_old_registration_url_creates_nothing(app, client):
-    client.post("/register", data={"username": "sneaky", "password": "long-enough-1",
-                                   "confirm_password": "long-enough-1", "role": "manager"})
+def test_sign_up_cannot_create_a_usable_account_without_approval(app, client):
+    client.post("/register", data={"full_name": "Sneaky", "username": "sneaky", "email": "s@example.com",
+                                   "password": "long-enough-1", "confirm_password": "long-enough-1",
+                                   "role": "manager"})
     with app.app_context():
-        assert User.query.filter_by(username="sneaky").first() is None
+        user = User.query.filter_by(username="sneaky").one()
+        assert user.role == "employee" and user.pending_approval

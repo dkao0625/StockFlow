@@ -2,7 +2,7 @@
 This is the OMIS 107 Final Project.
 Created by Stephanie Chen and Dylan Kao
 
-**Live prototype:** https://stockflow-22360269486.us-east5.run.app
+**Live app (public URL):** https://stockflow-231093048235.us-east5.run.app
 
 StockFlow is a small inventory management web app for small businesses and warehouse teams. Employees can see stock levels, report damaged or missing items, and ask for restocks. Managers get an operations dashboard: they review and approve requests, watch stock alerts, record deliveries, manage employee accounts, and run reports. Stock only changes through approved, recorded transactions.
 
@@ -14,7 +14,9 @@ In many small warehouses, damaged or missing stock gets reported verbally or on 
 
 | Employee | Manager |
 |---|---|
+| **Sign up** on the Create an account page (can't log in until a manager approves) | **Approve or reject sign-ups** (Employees → Waiting for approval) |
 | View, search, and filter inventory | Everything an employee can do, plus: |
+| View product photos and **add photos**; remove photos they uploaded | Remove any product photo |
 | Add new products (without unit cost) | Set and see unit cost |
 | Edit name, SKU, category, description, unit, location, supplier (one product or in bulk) | Also edit reorder level (one product or in bulk) |
 | **Request** stock adjustments (one or many products), which go to Pending | Adjust stock **directly** (Add stock, or bulk Adjust Stock), always recorded |
@@ -24,6 +26,23 @@ In many small warehouses, damaged or missing stock gets reported verbally or on 
 | See **their own** requests (**My Requests**) and **My Activity** | |
 | View **Stock Alerts** (read-only) and **request a restock** | Set reorder/target levels, authorize restocks, and **Receive stock** when it arrives |
 | | **Overview** dashboard, **Employees** (create, edit, reset passwords, activate/deactivate accounts), **Reports**, and **CSV exports** |
+
+### How the system starts
+
+1. The team deploys the app and runs `flask --app app db upgrade` against Neon to create the tables.
+2. The **first manager** is created from a laptop that has the database credentials: `flask --app app create-manager` (prompts for a username and a hidden password). There is no way to become a manager through the website.
+3. Employees then join in one of two ways: they **sign up** at `/register` and a manager **approves** them, or a manager creates their account on **Employees → + Add employee** (with a temporary password they must change at first login).
+4. A manager (or anyone with demo needs) can add demo products with `flask --app app seed-products`.
+
+### Record ownership
+
+| Record | Owner | Who can see it | Who can change it |
+|---|---|---|---|
+| Inventory request | The employee who submitted it | That employee and all managers | Owner: only resubmit while **Needs Correction**. Managers: approve / reject / request correction |
+| Product | The business (shared) | Every logged-in user | Basic fields: everyone. Reorder level, unit cost, stock: managers (stock only through recorded movements) |
+| Product photo | The uploader | Every logged-in user | Uploader or any manager can remove it |
+| Stock movement, request history, activity log | System (append-only) | Managers (employees see their own activity) | Nobody: rows are never edited or deleted |
+| User account | The person | Themselves (My Profile) and managers | Themselves: name, email, password. Managers: approve, edit, reset password, deactivate, delete/restore employees |
 
 Employees never change stock quantities or archive products themselves. Every one of those actions becomes a Pending request in the manager's queue. All of these rules are checked in the Flask routes, so hand-crafted requests get HTTP 403.
 
@@ -36,6 +55,13 @@ Employees never change stock quantities or archive products themselves. Every on
 5. The manager **approves**, **rejects** (note required), or **requests a correction** (note required).
 6. On approval, the server locks the request and product rows, checks the stock rules, changes the quantity, and records a stock movement, the request history, and the activity log, all in one database transaction.
 7. The employee sees the updated status and the manager's note on **My Requests**.
+
+### Account workflow (sign-up and approval)
+
+1. A new employee opens **Create an account** (linked from the login page) and enters their name, username, email, and a password (10+ characters with a letter and a number).
+2. The account is saved as an **employee** with status *waiting for approval*. Any `role` sent with the form is ignored. Logging in shows "Your account is waiting for a manager's approval."
+3. A manager sees the sign-up under **Employees → Waiting for approval** and clicks **Approve** or **Reject**.
+4. Approved: the employee can log in. Rejected: the account is soft-deleted with the reason "Sign-up rejected" (it appears under Employees → Deleted, and the username stays reserved).
 
 ### Request types (employee "Report a problem" form)
 
@@ -67,6 +93,12 @@ The same queue handles **bulk stock adjustments** (increases and decreases), **d
 3. **Approving a restock does not change inventory.** It only authorizes the order.
 4. When the delivery arrives, a manager opens **Restock orders** (from Stock Alerts) and clicks **Receive stock** with the number of units that actually came. Inventory goes up, a stock movement and a receipt are recorded, and the request becomes **Partially Received** or **Received**.
 5. You can't receive more than is still expected. Extra units must be added separately with **Add stock** on the product page (with a note). If the rest will never arrive, **Close order** (requires a note) stops waiting without changing stock.
+
+## Product page and photos
+
+Each product has a page (`/products/<id>`) with a summary card (cover photo, units available colored by stock status, reorder level, location) and expandable sections: **Details** (description and all product fields), **Photos**, **Add stock** (managers), **Stock history**, **Requests** (employees see only their own), and **Change history** (managers). Closed sections show a short count in their header (e.g. "3 changes", "1 pending").
+
+**Photos:** any logged-in user can upload up to 8 photos per product (JPEG, PNG, WebP, or GIF, 10 MB each, 25 MB per upload). The server opens every file with Pillow and saves a new JPEG (longest side 1600 px). This rejects files that aren't real images, keeps photos small, and removes EXIF data such as GPS location. Photos are stored in Neon (`product_photos` table) because Cloud Run's disk is wiped on every restart, so they survive redeployments. Only logged-in users can view them; the uploader or a manager can remove one; archived products' photos are read-only.
 
 ## My Profile (everyone)
 
@@ -125,6 +157,34 @@ On **Inventory**, click **Edit Inventory** to show checkboxes and a sticky toolb
 
 Every bulk action is saved in **one database transaction**: if any row is invalid, nothing is saved.
 
+## Architecture and back-end logic
+
+```text
+Browser ──HTTPS──► Cloud Run (Docker: Gunicorn → Flask app)
+                     │  blueprints: auth, registration, inventory, products, photos, bulk,
+                     │  manager, alerts, restock, activity, employees, reports, account
+                     │  shared rules: stock.py (row-locked stock changes), models.py
+                     ▼
+                  Neon PostgreSQL (all data, including photos; schema managed by Flask-Migrate)
+Secrets: SECRET_KEY and the database URL come from Google Secret Manager as environment variables.
+```
+
+**Every request:** `auth.load_logged_in_user` reads the signed session cookie, loads the user, and rejects the session if the user logged out elsewhere (`session_version`), was deactivated, deleted, or is still waiting for approval. Route decorators (`login_required`, `manager_required`, `employee_required`) then allow or refuse the request (redirect to login or HTTP 403), and routes check record ownership (e.g. an employee opening another employee's request gets 404).
+
+**What happens between an employee submitting a request and the stock changing:**
+
+1. `POST /requests`: the server validates the request type and only the fields that type uses (quantity range, reason allowed for the direction, counted quantity ≥ 0, text lengths). It saves an `InventoryRequest` with status **Pending** and writes an activity log entry. Stock is not touched.
+2. The manager's **Approvals** queue lists it. Approving calls `apply_decision` inside one database transaction:
+   - lock the request and product rows (`SELECT … FOR UPDATE`) so two managers can't approve at the same time;
+   - re-check everything against the **current** data: still Pending, product not archived, enough stock for a decrease, the manager isn't approving their own request;
+   - compute the change (a stock count uses `counted − current stock` at approval time, never a number from the browser);
+   - update the product quantity, insert a `StockMovement` (UNIQUE per request, so it can't happen twice), a `RequestEvent` (history), and an `ActivityLog` entry;
+   - commit. If any step fails, nothing is saved. The database's CHECK constraints (e.g. `quantity >= 0`) are a final safety net.
+3. **Request correction** sets **Needs Correction** with a note; only the owner can **resubmit**, which records the old and new quantity in the history and sets it back to Pending.
+4. **Restock** approvals only authorize an order; stock goes up when a manager records a delivery (`StockReceipt` + `StockMovement`), which can be partial, and can never exceed the approved quantity.
+
+Stock status (In / Low / Out of Stock) is calculated from quantity and reorder level every time it's shown, so it can never be out of date.
+
 ## Technologies
 
 - Python 3.12+ and **Flask**
@@ -139,8 +199,10 @@ Every bulk action is saved in **one database transaction**: if any row is invali
 ```text
 app.py              App factory, configuration, CLI commands (create-manager, seed-products)
 seed_data.py        The 12 fictional demo products used by `flask seed-products`
-models.py           Database tables: User, Product, InventoryRequest, RequestEvent, StockMovement, StockReceipt, ActivityLog
-auth.py             Login / logout, first-login and voluntary password change, password rules, and the login_required / manager_required decorators
+models.py           Database tables: User, Product, ProductPhoto, InventoryRequest, RequestEvent, StockMovement, StockReceipt, ActivityLog
+registration.py     Public sign-up (/register): creates employees waiting for a manager's approval
+photos.py           Product photo upload, display, and removal (Pillow re-encoding)
+auth.py             Login / logout, login lockout, first-login and voluntary password change, password rules, and the login_required / manager_required decorators
 inventory.py        Inventory, employee dashboard, Report a problem, My Requests, Approvals, request details,
                     approve / reject / request-correction / resubmit logic, CSV exports
 manager.py          Manager Overview dashboard
@@ -155,7 +217,7 @@ products.py         Add / edit / view products and add stock; product form valid
 bulk.py             Bulk edit, bulk stock adjustment, and bulk delete (archive)
 stock.py            Shared row-locked stock changes and archiving rules used by every route
 migrations/         Flask-Migrate (Alembic) migration scripts; versions/ holds one file per schema change
-templates/          base, login, change_password, profile, profile_edit, employee_form, employee_created, employee_edit, inventory, product, product_form, bulk_edit, bulk_adjust,
+templates/          base, login, register, change_password, profile, profile_edit, employee_form, employee_created, employee_edit, inventory, product, product_form, bulk_edit, bulk_adjust,
                     bulk_archive, employee, my_requests, overview, approvals, request_detail, alerts, restock_form,
                     restock_orders, activity, employees, employee_profile, reports, error, _macros
 static/style.css    All styling
@@ -242,8 +304,9 @@ StockFlow uses **Flask-Migrate** (built on Alembic). Each schema change is a num
 | `0010_manager_created_accounts` | Adds `full_name`, `email` (unique), `must_change_password` (false for existing accounts), and `last_login_at` (filled from the latest login entry) to `users`. |
 | `0011_soft_delete_users` | Adds `is_deleted` (false for existing accounts), `deleted_at`, `deleted_by_id`, and `deletion_reason` to `users`. |
 | `0012_product_photos` | Adds the `product_photos` table (photos shown on each product's page, stored in the database as resized JPEGs). |
+| `0013_signup_and_login_lockout` | Adds `pending_approval` (false for existing accounts), `failed_login_count`, and `locked_until` to `users`. |
 
-Migrations `0004`–`0012` only **add** columns, tables, and indexes, or replace CHECK rules with **wider** ones; nothing is dropped or deleted.
+Migrations `0004`–`0013` only **add** columns, tables, and indexes, or replace CHECK rules with **wider** ones; nothing is dropped or deleted.
 
 Useful commands:
 
@@ -276,7 +339,7 @@ pytest
 
 With `DATABASE_URL_TEST` blank, the tests use a temporary SQLite file and need no Neon (about 40 seconds). With it set to a Neon `test` branch they run on real PostgreSQL, including the row-locking tests (much slower, because every test talks to Neon over the network). To force SQLite for a quick check: `DATABASE_URL_TEST= pytest`. They cover:
 
-- **Accounts and access:** public registration being gone, login, the login requirement on every page, employees being blocked from manager routes (HTTP 403), employees not seeing each other's requests, logout invalidating a copied session cookie, and CSRF rejection.
+- **Accounts and access:** sign-up never creating a manager, login, the login requirement on every page, employees being blocked from manager routes (HTTP 403), employees not seeing each other's requests, logout invalidating a copied session cookie, and CSRF rejection.
 - **Requests:** invalid quantities, approval subtracting stock, double approval, rejection leaving stock alone, and the insufficient-stock check.
 - **Products:** product creation with every field, and missing or invalid fields (duplicate SKUs, negative numbers, bad costs, unknown dropdown values, overly long text). Employees edit permitted fields but get 403 for quantity, reorder level, unit cost, and restocking. Also unit cost being hidden from employees, and the In / Low / Out of Stock rules.
 - **Bulk actions (`tests/test_bulk.py`):** Select All respecting filters, bulk-editing only the switched-on fields, unselected products staying unchanged, employee stock adjustments becoming Pending requests, manager approval updating stock, all-or-nothing bulk approval, deletion requests and manager approval archiving products, archive blocking, history staying accessible, and permission bypass attempts.
@@ -291,9 +354,11 @@ With `DATABASE_URL_TEST` blank, the tests use a temporary SQLite file and need n
 - **Request types (`test_request_types.py`):** every Report a problem type, count corrections calculated from the stock at approval time (browser values ignored), counts of 0, adjustments with matching reasons, restock through the shared workflow, issues never changing stock, and unknown types rejected.
 - **Employee access (`test_employee_access.py`):** permitted inventory editing and bulk actions (recorded under the employee), 23 manager-only routes refused, Stock Alerts as an employee, and My Activity with related requests.
 - **My Profile (`test_profile.py`):** both roles see only their own profile (ids in the URL are ignored), placeholders for missing details, recent activity, the sidebar link, editing your own name and email (role, status, username, and other users can't be changed), validation and duplicate emails, and changing your password from the profile (current password required, other sessions logged out, no off-site redirects).
-- **Accounts and passwords (`test_accounts.py`, `test_password_management.py`):** no public sign-up, manager-created employees, validation and duplicates, first-login password change enforced on every route, password reset, and editing employees.
+- **Accounts and passwords (`test_accounts.py`, `test_password_management.py`):** manager-created employees, validation and duplicates, first-login password change enforced on every route, password reset, and editing employees.
 - **Deleting and restoring (`test_employee_deletion.py`):** soft deletion with a required reason, confirmation details, employees/managers/self/unauthenticated blocked, sessions and logins refused, deleted accounts hidden from normal lists and shown in the Deleted view (search and dates), history kept under the employee's real name, restoring with a temporary password, and the full delete/restore history kept.
 - **Demo data (`test_seed.py`):** the expected totals on an empty database, stock history matching quantities, running twice adds nothing, existing products are untouched, all-or-nothing on errors, no fake users or requests, products on the Inventory page, and the production safeguards.
+- **Sign-up and lockout (`test_registration.py`):** the public sign-up page, pending employees (role from the form ignored), validation errors, pending accounts refused at login, manager approve/reject, employees and logged-out visitors refused, the 5-attempt lockout and its expiry, and security headers.
+- **Photos (`test_photos.py`):** uploads shown on the product page, resizing and EXIF removal, non-images refused with nothing saved, the 8-photo limit, the 25 MB request limit, login required, photos tied to their product, who may remove photos, and read-only photos on archived products.
 - **Reports and CSV (`test_reports.py`):** manager-only reports and exports, movement and request totals by date range, exports respecting filters, formula-injection protection, and no secrets in any export.
 
 **Row locking** (`SELECT … FOR UPDATE`) only takes effect on PostgreSQL. `tests/test_concurrency.py` fires two simultaneous approvals and is skipped unless you point it at a **throwaway** Postgres database. In Neon, create a separate branch (Branches → New branch, e.g. `test`) and use its connection string:
@@ -328,7 +393,12 @@ Run locally against the **dev** branch (`flask --app app run --debug`). Use two 
 | Add employee | Manager: Employees → **+ Add employee** → generate password | The temporary password is shown once; the account shows "Temporary password" |
 | First login | Log in as the new employee with the temporary password | Only the Choose your password page works until a new password is saved |
 | Reset password | Manager: Employees → **Reset password** (confirm) | New temporary password shown once; the employee is logged out and must change it at next login |
-| No public sign-up | Visit `/register` | 404 Page not found |
+| Sign up | Log out → **Create an account** → fill in the form | "Account created. A manager must approve it…"; logging in says it's waiting for approval |
+| Approve sign-up | Manager: **Employees** → Waiting for approval → **Approve** | The new employee can now log in |
+| Reject sign-up | Manager: **Reject** another sign-up | It appears under Employees → Deleted ("Sign-up rejected") and can't log in |
+| Login lockout | Enter a wrong password 5 times | "Too many failed attempts. Try again in 15 minutes." even with the right password |
+| Product photos | Open a product → Photos → upload 2 images | Thumbnails appear and the first becomes the cover; uploading a `.txt` renamed to `.png` is refused |
+| Persistence | Create a request and a photo, run `gcloud run deploy`, reload | Everything is still there |
 | Delete employee | Manager: employee profile → **Delete** → enter a reason → **Delete Employee** | The employee is logged out, can't log in, and appears only under Employees → Deleted with the reason |
 | Restore employee | Employees → Deleted → **Restore** (confirm) | New temporary password shown once; profile shows Active and the Deletion history |
 | My Profile | Click your name at the bottom of the sidebar (as an employee and as a manager) | Your own details, initials avatar, and 5 latest actions |
@@ -419,13 +489,46 @@ Notes:
 - Quantities, reasons, notes, usernames, and every product field (required fields, lengths, dropdown values, money format) are validated on the server.
 - The database has CHECK constraints (`quantity >= 0` and `unit_cost >= 0` on products, valid category/unit/status/role values, `quantity > 0` on requests). SKUs are UNIQUE, and a request can create at most one stock movement (also UNIQUE).
 - Unit cost is only shown to managers.
-- **No public sign-up.** Employee accounts are created only by managers (the role is always set to Employee on the server); manager accounts only with `flask create-manager`. The old `/register` URL returns 404.
+- **Sign-up needs a manager's approval.** `/register` always creates an *employee* account (any `role` in the form is ignored) that can't log in, and whose sessions are refused, until a manager approves it. Manager accounts can only be created with `flask create-manager`.
+- **Login brute-force protection:** 5 wrong passwords in a row lock the account for 15 minutes (stored in the database, so it works across all Cloud Run instances), and the lock is written to the activity log. Unknown usernames get the same message and take the same time as wrong passwords, so usernames can't be discovered.
+- **Security headers** on every response: `X-Frame-Options: DENY` (no clickjacking), `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, and `Strict-Transport-Security` in production.
+- **Photo uploads** are size-limited, re-encoded by Pillow (non-images rejected, EXIF/GPS removed), served only to logged-in users with `nosniff`, and checked to belong to the product in the URL.
 - New accounts and password resets use a **temporary password** (generated with Python's `secrets` module, shown once, never logged or put in a cookie). Until the user chooses their own password, every page except Change password and Log out is blocked on the server.
 - New passwords need at least 10 characters with a letter and a number, and can't contain the username. Changing a password logs out the user's other sessions; a manager reset logs out all of them.
 - Deactivated accounts can't log in, and any session they already have is rejected on its next request. Managers can't deactivate themselves or the last active manager (checked with row locks). Managers can't see or set passwords, and nobody can become a manager through the website.
 - The activity log is append-only: no route edits or deletes entries, and a SQLAlchemy hook refuses to save changes to existing entries. Nothing secret (passwords, session data, keys) is written to it.
 - CSV exports are manager-only, never include password hashes or secrets, and prefix any cell starting with `=`, `+`, `-`, `@`, tab, or carriage return with `'` so spreadsheets can't run it as a formula.
 - Secrets come only from environment variables. The app refuses to start without `SECRET_KEY` and a database URL (`DATABASE_URL_DEV` locally, `DATABASE_URL_PROD` on Cloud Run).
+
+## AI-assisted security review
+
+We ran an AI-assisted security review (Claude Code) over the whole codebase before the final deploy. It read every route and the auth code, scanned for risky patterns (`|safe`/`Markup` in templates, raw SQL, `eval`, shell calls, unsafe redirects), checked git history for committed secrets, and requested **every one of the app's routes while logged out**.
+
+| # | Finding | Severity | Fix |
+|---|---|---|---|
+| 1 | No limit on login attempts, so passwords could be guessed by brute force | Medium | Account lockout after 5 wrong passwords for 15 minutes, stored in the database (migration `0013`), logged to the activity log. Tests: `test_registration.py` |
+| 2 | "No such user" answered faster than "wrong password" (no hash check), so response times could reveal which usernames exist | Low | Unknown usernames are checked against a dummy password hash, so both take the same time |
+| 3 | No security headers: another site could load StockFlow in a hidden frame and trick a manager into clicking Approve (clickjacking) | Medium | `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, and HSTS in production on every response |
+| 4 | The rubric requires registration, but the app had none | Requirement | Public sign-up that creates a *pending* employee; a manager approves or rejects it. The role can't be chosen by the user |
+| 5 | Uploaded photos: risk of storing files that aren't images, huge "decompression bomb" images, and leaking GPS location | Prevented by design | Pillow re-encodes every upload, refuses images over 50 megapixels, strips EXIF, and limits sizes |
+
+**Checked and found OK:** every page except `/login` and `/register` redirects to login when logged out (54 URL rules tested); passwords are hashed with Werkzeug; login starts a fresh session (no session fixation) and logout invalidates every copy of the cookie; CSRF tokens on every form; all queries go through SQLAlchemy (parameterized); Jinja auto-escaping is never turned off; `?next=` redirects only allow paths on this site; no secrets in the repository or its history (`.env` is git-ignored; production secrets are in Secret Manager); employees get 403/404 on manager routes and other employees' records.
+
+## Test results
+
+`pytest` on the final code (SQLite): **425 passed, 2 skipped** (the 2 skipped are the PostgreSQL row-locking tests in `test_concurrency.py`, which only run when `DATABASE_URL_TEST` points at a Neon test branch).
+
+| Scenario (separate accounts) | Where | Result |
+|---|---|---|
+| Employee reports damage → manager approves → stock drops, movement + history + log saved | `test_requests.py`, `test_approvals.py` | Pass |
+| Manager requests a correction → employee resubmits → manager approves | `test_corrections.py` | Pass |
+| Another employee opens the request → 404; employee opens manager pages → 403 | `test_auth.py`, `test_employee_access.py` | Pass |
+| Sign up → can't log in → manager approves → employee logs in; reject → can't log in | `test_registration.py` | Pass |
+| Invalid input: missing/negative/too large quantities, bad SKUs, unknown types, weak passwords, non-image uploads | `test_products.py`, `test_request_types.py`, `test_registration.py`, `test_photos.py` | Pass |
+| Back-end processing: count corrections use the stock at approval time; double approval and insufficient stock refused | `test_request_types.py`, `test_approvals.py` | Pass |
+| Restock: approve → partial receive → full receive; over-receiving refused | `test_restock.py` | Pass |
+| Brute-force lockout and its expiry | `test_registration.py` | Pass |
+| **Persistence across redeployment:** data lives in Neon, not in the container. The 4 accounts and 12 products that existed before the photo and product-page deploys (revisions `00003`, `00004`) were all still there afterwards. Requests and photos are stored the same way; re-check them after the final deploy (see Manual test guide → Persistence) | Manual, live site | Pass (accounts, products) |
 
 ## Checkpoint status (HW6)
 
@@ -481,7 +584,6 @@ Notes:
 **Still planned**
 - Restoring (un-archiving) products
 - Pop-up (modal) editing instead of separate pages
-- Password change / reset
 
 **Current limitations**
 - Archived products can't be restored from the UI yet.
@@ -496,12 +598,23 @@ Notes:
 - The stock-status filter is applied in Python (status is calculated, not stored), which is fine for small inventories.
 - Employees can add new products with a starting quantity without manager approval. The stock history and activity log record who added each product.
 - Products that existed before migration `0002` show their migration time as "Created" and default to category `Other` and unit `Pieces` until a manager edits them.
-- No rate limiting on login attempts.
+- Anyone can create sign-ups (no CAPTCHA or e-mail verification). They can't do anything until approved, but a manager may have to reject spam sign-ups.
+- The login lockout is per account, so someone who knows a username could keep that account locked by entering wrong passwords on purpose (it unlocks 15 minutes after the last lock).
+- Photos are stored in the database. That's simple and survives redeploys, but a very large photo library would be better in Cloud Storage.
 - Times are shown in UTC.
 
 ## Team contributions
 
-_TODO: describe each member's contributions._
+**Dylan Kao**
+- Built the first prototype and the core back end: data models, login/logout, inventory, product add/edit, and the damage-report → manager-approval workflow with row-locked, transactional stock changes.
+- Inventory edit mode with bulk edit, bulk stock adjustment, and bulk delete (archiving).
+- Manager operations: Overview dashboard, Approvals queue, Stock Alerts, the restock workflow (authorize → receive → close), Activity log, Reports, and CSV exports.
+- Employee workspace: dashboard, My Requests, six request types, and the correction → resubmission workflow.
+- Account management: manager-created accounts with temporary passwords, password changes, My Profile, soft-deleting and restoring employees, and demo data.
+- Database migrations `0001`–`0011` and the first Cloud Run deployment.
 
-- Stephanie Chen: _TBD_
-- Dylan Kao: _TBD_
+**Stephanie Chen**
+- Set up the project's Google Cloud project, Secret Manager secrets, and Neon connection, and deployed the app to Cloud Run.
+- Product photos: upload, display, and removal with Pillow re-encoding, stored in Neon (migration `0012`, `photos.py`, `tests/test_photos.py`).
+- Redesigned the product page (summary card and expandable sections) and fixed the phone-width menu.
+- Final requirements check: public sign-up with manager approval, login lockout, security headers (migration `0013`, `registration.py`, `tests/test_registration.py`), the AI-assisted security review, and the README sections on architecture, record ownership, security review, and test results.

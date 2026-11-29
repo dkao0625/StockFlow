@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Create an account{% endblock %}
+{% block content %}
+<div class="auth-card">
+  <div class="auth-brand"><span class="brand-mark">SF</span> {{ site_name }}</div>
+  <h1>Create an account</h1>
+  <p class="muted">New employees sign up here. A manager approves your account before you can log in.</p>
+
+  <form method="post" class="form" data-submit-once novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+    <label for="full_name">Full name</label>
+    <input id="full_name" name="full_name" maxlength="100" required autocomplete="name" value="{{ values.full_name }}"
+           class="{{ 'is-invalid' if errors.full_name }}">
+    {% if errors.full_name %}<p class="field-error">{{ errors.full_name }}</p>{% endif %}
+
+    <label for="username">Username</label>
+    <input id="username" name="username" maxlength="30" required autocomplete="username" value="{{ values.username }}"
+           class="{{ 'is-invalid' if errors.username }}">
+    {% if errors.username %}<p class="field-error">{{ errors.username }}</p>
+    {% else %}<p class="hint">3–30 letters, numbers, or underscores.</p>{% endif %}
+
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" maxlength="254" required autocomplete="email" value="{{ values.email }}"
+           class="{{ 'is-invalid' if errors.email }}">
+    {% if errors.email %}<p class="field-error">{{ errors.email }}</p>{% endif %}
+
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" required autocomplete="new-password"
+           class="{{ 'is-invalid' if errors.password }}">
+    {% if errors.password %}<p class="field-error">{{ errors.password }}</p>
+    {% else %}<p class="hint">At least 10 characters, with a letter and a number, not containing your username.</p>{% endif %}
+
+    <label for="confirm_password">Confirm password</label>
+    <input id="confirm_password" name="confirm_password" type="password" required autocomplete="new-password"
+           class="{{ 'is-invalid' if errors.confirm_password }}">
+    {% if errors.confirm_password %}<p class="field-error">{{ errors.confirm_password }}</p>{% endif %}
+
+    <button type="submit" class="btn btn-primary btn-block" data-busy-text="Creating…">Create account</button>
+  </form>
+
+  <p class="auth-switch">Already have an account? <a href="{{ url_for('auth.login') }}">Log in</a></p>
+</div>
+{% endblock %}
