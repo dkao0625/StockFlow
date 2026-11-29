@@ -4,20 +4,21 @@ from conftest import PASSWORD, login, product_id, submit
 from models import InventoryRequest, User, db
 
 
-def test_public_registration_is_gone(app, client):
-    """The old sign-up URL can't be used to see a form or create an account."""
-    assert client.get("/register").status_code == 404
-    response = client.post("/register", data={
-        "username": "newbie", "password": "longenough1", "confirm_password": "longenough1", "role": "manager",
+def test_sign_up_can_never_create_a_manager(app, client):
+    """The sign-up form ignores any "role" field: the account is a pending employee."""
+    assert client.get("/register").status_code == 200
+    client.post("/register", data={
+        "full_name": "New Bie", "username": "newbie", "email": "newbie@example.com",
+        "password": "longenough1", "confirm_password": "longenough1", "role": "manager",
     })
-    assert response.status_code == 404
     with app.app_context():
-        assert User.query.filter_by(username="newbie").first() is None
+        user = User.query.filter_by(username="newbie").one()
+        assert user.role == "employee" and user.pending_approval
 
 
-def test_login_page_has_no_sign_up(client):
+def test_login_page_links_to_sign_up(client):
     page = client.get("/login").get_data(as_text=True)
-    assert "register" not in page.lower() and "create an account" not in page.lower()
+    assert 'href="/register"' in page
     assert "Username or email" in page
 
 

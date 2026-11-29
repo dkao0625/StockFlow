@@ -6,7 +6,7 @@
 <header class="page-header product-header">
   <div>
     <h1>Employees</h1>
-    <p class="muted">Everyone with a {{ site_name }} account. Only managers can create employee accounts; managers are added with the <span class="mono">flask create-manager</span> command.</p>
+    <p class="muted page-intro">Everyone with a {{ site_name }} account. Employees join by signing up (you approve them below) or when you add them; managers are added with the <span class="mono">flask create-manager</span> command.</p>
   </div>
   <div class="header-actions">
     <a class="btn btn-primary" href="{{ url_for('employees.new_employee') }}">+ Add employee</a>
@@ -35,6 +35,43 @@
     <a class="btn btn-link" href="{{ url_for('employees.employee_list') }}">Clear</a>
   {% endif %}
 </form>
+
+{% if pending_signups and not showing_deleted %}
+{# ---- Public sign-ups that can't log in until a manager decides ---- #}
+<section class="panel" id="pending-signups">
+  <h2>Waiting for approval <span class="count">{{ pending_signups|length }}</span></h2>
+  <p class="muted">These people signed up on the Create an account page. They can't log in until you approve them.</p>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Name</th><th>Username</th><th>Email</th><th>Signed up</th><th class="actions-col">Decision</th></tr>
+      </thead>
+      <tbody>
+        {% for user in pending_signups %}
+          <tr>
+            <td>{{ user.full_name or '—' }}</td>
+            <td class="mono">{{ user.username }}</td>
+            <td>{{ user.email or '—' }}</td>
+            <td class="nowrap">{{ date(user.created_at) if user.created_at else '—' }}</td>
+            <td class="nowrap">
+              <div class="decision-buttons">
+                <form method="post" action="{{ url_for('employees.approve_signup', user_id=user.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="btn btn-green">Approve</button>
+                </form>
+                <form method="post" action="{{ url_for('employees.reject_signup', user_id=user.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <button type="submit" class="btn btn-red" data-confirm="Reject the sign-up for {{ user.username }}?">Reject</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
 
 {% if showing_deleted %}
 {# ---- Deleted accounts: kept for history, shown separately ---- #}
